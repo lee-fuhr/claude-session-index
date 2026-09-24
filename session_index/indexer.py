@@ -24,8 +24,21 @@ from typing import Optional
 
 try:
     from . import config
+    from .folders import derive_roots
 except ImportError:
     import config
+    from folders import derive_roots
+
+# Columns added to the sessions table for the folder a session ran in.
+FOLDER_COLUMNS = {
+    'cwd': 'TEXT',             # launch folder: first cwd in the transcript
+    'project_root': 'TEXT',    # git toplevel of cwd, else cwd; normalised
+    'git_common_dir': 'TEXT',  # groups worktrees; NULL without git
+    'git_branch': 'TEXT',      # first gitBranch
+    # 1 once the transcript has been read for folders, even when it holds no cwd
+    # (message-less stubs). Rows indexed before this column fill in on the next run.
+    'folders_scanned': 'INTEGER DEFAULT 0',
+}
 
 
 class SessionIndexer:
@@ -35,11 +48,14 @@ class SessionIndexer:
         self.project_name_map = config.get_project_names()
         self.clients = config.get_clients()
         self.conn = None
+        self._roots_cache = {}  # cwd -> (project_root, git_common_dir)
 
     def connect(self):
         """Open DB connection and ensure schema exists."""
-        self.conn = sqlite3.connect(str(self.db_path))
+        # A hook and a manual run can overlap: wait for the lock instead of failing.
+        self.conn = sqlite3.connect(str(self.db_path), timeout=10)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA busy_timeout=10000")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self._create_schema()
@@ -104,7 +120,24 @@ class SessionIndexer:
             CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_time);
             CREATE INDEX IF NOT EXISTS idx_topics_session ON session_topics(session_id);
             CREATE INDEX IF NOT EXISTS idx_topics_source ON session_topics(source);
+
+            CREATE TABLE IF NOT EXISTS session_cwds (
+                session_id TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                PRIMARY KEY (session_id, cwd)
+            );
         """)
+
+        existing = {r['name'] for r in self.conn.execute("PRAGMA table_info(sessions)")}
+        for col, col_type in FOLDER_COLUMNS.items():
+            if col not in existing:
+                self.conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {col_type}")
+        if 'folders_scanned' not in existing and 'cwd' in existing:
+            # Databases from before the flag: a filled-in cwd means folders were read.
+            self.conn.execute("UPDATE sessions SET folders_scanned = 1 WHERE cwd IS NOT NULL")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_project_root ON sessions(project_root)"
+        )
 
         # FTS5 table — check if exists first
         row = self.conn.execute(
@@ -143,6 +176,9 @@ class SessionIndexer:
         title_display = None
         tags_str = None
         summaries = []
+        cwd = None
+        git_branch = None
+        cwds = []  # distinct, in order of first use
 
         try:
             with open(session_path, 'r', encoding='utf-8', errors='ignore') as f:
@@ -160,6 +196,16 @@ class SessionIndexer:
                         if start_time is None:
                             start_time = timestamp
                         end_time = timestamp
+
+                    # Folders: launch cwd, every cwd used, first branch
+                    entry_cwd = entry.get('cwd')
+                    if entry_cwd:
+                        if cwd is None:
+                            cwd = entry_cwd
+                        if entry_cwd not in cwds:
+                            cwds.append(entry_cwd)
+                    if git_branch is None and entry.get('gitBranch'):
+                        git_branch = entry['gitBranch']
 
                     # Custom title (latest wins)
                     if entry_type == 'custom-title':
@@ -304,6 +350,9 @@ class SessionIndexer:
             'agents': agents,
             'fts_content': fts_content,
             'topics': topic_entries,
+            'cwd': cwd,
+            'git_branch': git_branch,
+            'cwds': cwds,
         }
 
     # First-line patterns that make bad auto-titles
@@ -326,6 +375,20 @@ class SessionIndexer:
                 return first_line[:77] + '...'
             return first_line
         return None
+
+    def _roots(self, cwd: Optional[str]) -> tuple:
+        """(project_root, git_common_dir) for cwd; git runs once per distinct cwd."""
+        if cwd not in self._roots_cache:
+            self._roots_cache[cwd] = derive_roots(cwd)
+        return self._roots_cache[cwd]
+
+    def _is_current(self, session_id: str, current_hash: str) -> bool:
+        """Already indexed with this hash, folders included."""
+        existing = self.conn.execute(
+            "SELECT file_hash, folders_scanned FROM sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+        return bool(existing and existing['file_hash'] == current_hash
+                    and existing['folders_scanned'])
 
     def index_session(self, session_id: str = None, file_path: str = None) -> bool:
         """Index a single session. Provide either session_id or file_path."""
@@ -384,6 +447,21 @@ class SessionIndexer:
                 data['duration_minutes'], data['model'], data['has_compaction'],
                 now, now, data['file_hash'],
             ))
+
+            # Folders (kept out of the INSERT above so its column list stays short)
+            project_root, git_common_dir = self._roots(data['cwd'])
+            self.conn.execute("""
+                UPDATE sessions SET cwd=?, project_root=?, git_common_dir=?, git_branch=?,
+                    folders_scanned=1
+                WHERE session_id=?
+            """, (data['cwd'], project_root, git_common_dir, data['git_branch'],
+                  data['session_id']))
+            self.conn.execute("DELETE FROM session_cwds WHERE session_id=?", (data['session_id'],))
+            for c in data['cwds']:
+                self.conn.execute(
+                    "INSERT INTO session_cwds (session_id, cwd) VALUES (?, ?)",
+                    (data['session_id'], c)
+                )
 
             # Upsert tools
             self.conn.execute("DELETE FROM session_tools WHERE session_id=?", (data['session_id'],))
@@ -450,12 +528,7 @@ class SessionIndexer:
                 print(f"  Progress: {i + 1}/{stats['total']} ({stats['indexed']} indexed, {stats['errors']} errors)")
 
             # Skip if already indexed with same hash
-            session_id = session_path.stem
-            current_hash = self._file_hash(session_path)
-            existing = self.conn.execute(
-                "SELECT file_hash FROM sessions WHERE session_id=?", (session_id,)
-            ).fetchone()
-            if existing and existing['file_hash'] == current_hash:
+            if self._is_current(session_path.stem, self._file_hash(session_path)):
                 stats['skipped'] += 1
                 continue
 
@@ -481,14 +554,7 @@ class SessionIndexer:
                 continue
             for session_path in project_dir.glob("*.jsonl"):
                 stats['checked'] += 1
-                session_id = session_path.stem
-                current_hash = self._file_hash(session_path)
-
-                existing = self.conn.execute(
-                    "SELECT file_hash FROM sessions WHERE session_id=?", (session_id,)
-                ).fetchone()
-
-                if existing and existing['file_hash'] == current_hash:
+                if self._is_current(session_path.stem, self._file_hash(session_path)):
                     stats['unchanged'] += 1
                     continue
 
