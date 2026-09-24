@@ -10,9 +10,9 @@ from session_index.indexer import SessionIndexer
 from session_index.search import SessionSearch
 
 GROUPS = {
-    'yeetf': ['E:/WWW/etf-integrate', 'E:\\WWW\\yeetf-cli\\'],
-    'blog': ['e:/WWW/slp_blog'],
-    'typo': ['E:/WWW/does-not-exist'],
+    'app': ['E:/work/app', 'E:\\work\\app-cli\\'],
+    'blog': ['e:/work/blog_site'],
+    'typo': ['E:/work/does-not-exist'],
     'empty': [],
 }
 
@@ -64,13 +64,13 @@ class TestDateRange(unittest.TestCase):
 
 class TestResolveGroups(unittest.TestCase):
     def test_union_normalised_and_deduplicated(self):
-        self.assertEqual(S.resolve_groups(['yeetf', 'yeetf'], GROUPS),
-                         ['e:/WWW/etf-integrate', 'e:/WWW/yeetf-cli'])
+        self.assertEqual(S.resolve_groups(['app', 'app'], GROUPS),
+                         ['e:/work/app', 'e:/work/app-cli'])
 
     def test_unknown_group_lists_known(self):
         with self.assertRaises(S.ScopeError) as cm:
             S.resolve_groups(['nope'], GROUPS)
-        self.assertIn('blog, empty, typo, yeetf', str(cm.exception))
+        self.assertIn('app, blog, empty, typo', str(cm.exception))
 
 
 class DBTestCase(unittest.TestCase):
@@ -90,7 +90,7 @@ class DBTestCase(unittest.TestCase):
         self._ix.close()
         self._tmp.cleanup()
 
-    def add(self, sid, root=None, start=None, end=None, cwds=(), project='E--WWW-x',
+    def add(self, sid, root=None, start=None, end=None, cwds=(), project='E--work-x',
             name='x', text='hello world'):
         self.conn.execute("""
             INSERT INTO sessions (session_id, project, project_name, title_display, file_path,
@@ -116,28 +116,28 @@ class DBTestCase(unittest.TestCase):
 class TestGroupMatching(DBTestCase):
     def setUp(self):
         super().setUp()
-        self.add('root', root='e:/WWW/etf-integrate')
-        self.add('sub', root='e:/WWW/etf-integrate/scripts/data-pipeline')
-        self.add('sibling', root='e:/WWW/etf-integrate-old')    # prefix, not a subfolder
-        self.add('cli', root='e:/WWW/yeetf-cli')
-        self.add('cwd-only', root='e:/WWW', cwds=['E:\\WWW\\etf-integrate\\docs'])
-        self.add('blog', root='e:/WWW/slp_blog')
-        self.add('wildcard', root='e:/WWW/slpXblog/drafts')     # '_' must not act as LIKE '_'
+        self.add('root', root='e:/work/app')
+        self.add('sub', root='e:/work/app/scripts/data-pipeline')
+        self.add('sibling', root='e:/work/app-old')    # prefix, not a subfolder
+        self.add('cli', root='e:/work/app-cli')
+        self.add('cwd-only', root='e:/work', cwds=['E:\\work\\app\\docs'])
+        self.add('blog', root='e:/work/blog_site')
+        self.add('wildcard', root='e:/work/blogXsite/drafts')     # '_' must not act as LIKE '_'
         self.add('no-folder', root=None)
 
     def test_folder_or_under_it_via_root_or_any_cwd(self):
-        self.assertEqual(self.ids(self.scope(['yeetf'])), ['cli', 'cwd-only', 'root', 'sub'])
+        self.assertEqual(self.ids(self.scope(['app'])), ['cli', 'cwd-only', 'root', 'sub'])
 
     def test_underscore_is_literal(self):
         self.assertEqual(self.ids(self.scope(['blog'])), ['blog'])
 
     def test_repeat_group_is_union(self):
-        self.assertEqual(self.ids(self.scope(['yeetf', 'blog'])),
+        self.assertEqual(self.ids(self.scope(['app', 'blog'])),
                          ['blog', 'cli', 'cwd-only', 'root', 'sub'])
 
     def test_folder_shared_by_two_groups(self):
-        shared = {'a': ['E:/WWW/etf-integrate', 'E:/WWW/slp_blog'],
-                  'b': ['E:/WWW/slp_blog', 'E:/WWW/yeetf-cli']}
+        shared = {'a': ['E:/work/app', 'E:/work/blog_site'],
+                  'b': ['E:/work/blog_site', 'E:/work/app-cli']}
         ids = lambda names: self.ids(S.build(groups=names, group_config=shared))
         self.assertIn('blog', ids(['a']))
         self.assertIn('blog', ids(['b']))
@@ -148,7 +148,7 @@ class TestGroupMatching(DBTestCase):
         self.assertEqual((rep['a']['sessions'], rep['b']['sessions']), (4, 2))
 
     def test_member_paths_with_backslashes_and_upper_drive(self):
-        s = S.build(groups=['g'], group_config={'g': ['E:\\WWW\\slp_blog\\']})
+        s = S.build(groups=['g'], group_config={'g': ['E:\\work\\blog_site\\']})
         self.assertEqual(self.ids(s), ['blog'])
 
     def test_empty_or_unmatched_group_matches_nothing(self):
@@ -157,7 +157,7 @@ class TestGroupMatching(DBTestCase):
 
     def test_project_narrows_inside_group(self):
         self.conn.execute("UPDATE sessions SET project_name='cli thing' WHERE session_id='cli'")
-        self.assertEqual(self.ids(self.scope(['yeetf'], project='cli thing')), ['cli'])
+        self.assertEqual(self.ids(self.scope(['app'], project='cli thing')), ['cli'])
 
     def test_unscoped_is_everything(self):
         self.assertEqual(len(self.ids(S.Scope())), 8)
@@ -198,11 +198,11 @@ class TestDateOverlap(DBTestCase):
 class TestCommands(DBTestCase):
     def setUp(self):
         super().setUp()
-        self.add('a1', root='e:/WWW/etf-integrate', start=local('2026-09-10', 9),
+        self.add('a1', root='e:/work/app', start=local('2026-09-10', 9),
                  end=local('2026-09-10', 10), text='webhook retry logic', name='etf integrate')
-        self.add('a2', root='e:/WWW/etf-integrate', start=local('2026-08-01', 9),
+        self.add('a2', root='e:/work/app', start=local('2026-08-01', 9),
                  end=local('2026-08-01', 10), text='webhook signature', name='etf integrate')
-        self.add('b1', root='e:/WWW/slp_blog', start=local('2026-09-10', 9),
+        self.add('b1', root='e:/work/blog_site', start=local('2026-09-10', 9),
                  end=local('2026-09-10', 10), text='webhook in a blog post', name='slp blog')
         self.s = SessionSearch(db_path=self.db_path)
         self.s.connect()
@@ -214,8 +214,8 @@ class TestCommands(DBTestCase):
     def test_search_scoped_by_group_and_dates(self):
         ids = lambda sc: sorted(r['session_id'] for r in self.s.search('webhook', 20, scope=sc))
         self.assertEqual(ids(None), ['a1', 'a2', 'b1'])
-        self.assertEqual(ids(self.scope(['yeetf'])), ['a1', 'a2'])
-        self.assertEqual(ids(self.scope(['yeetf'], date_from='2026-09-01')), ['a1'])
+        self.assertEqual(ids(self.scope(['app'])), ['a1', 'a2'])
+        self.assertEqual(ids(self.scope(['app'], date_from='2026-09-01')), ['a1'])
 
     def test_find_and_recent(self):
         self.assertEqual([r['session_id'] for r in self.s.recent(10, scope=self.scope(['blog']))],
@@ -229,17 +229,17 @@ class TestCommands(DBTestCase):
                          ['a1', 'b1'])
 
     def test_analytics_scoped(self):
-        res = analytics(db_path=self.db_path, scope=self.scope(['yeetf'], date_from='2026-09-01'))
+        res = analytics(db_path=self.db_path, scope=self.scope(['app'], date_from='2026-09-01'))
         self.assertEqual(res['overview']['total_sessions'], 1)
-        self.assertIn('group yeetf', res['period'])
+        self.assertIn('group app', res['period'])
         self.assertEqual(analytics(db_path=self.db_path)['overview']['total_sessions'], 3)
 
     def test_group_report(self):
         rep = {g['name']: g for g in S.group_report(self.conn, GROUPS)}
-        y = rep['yeetf']
+        y = rep['app']
         self.assertEqual(y['sessions'], 2)
         self.assertEqual([(m['folder'], m['sessions'], m['no_match']) for m in y['members']],
-                         [('e:/WWW/etf-integrate', 2, False), ('e:/WWW/yeetf-cli', 0, True)])
+                         [('e:/work/app', 2, False), ('e:/work/app-cli', 0, True)])
         self.assertTrue(rep['typo']['members'][0]['no_match'])
         self.assertEqual(rep['empty']['sessions'], 0)
         self.assertEqual(y['first'][:10], local('2026-08-01', 9)[:10])

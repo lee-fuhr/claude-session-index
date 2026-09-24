@@ -7,7 +7,7 @@ from pathlib import Path
 class Transcript:
     """Accumulates JSONL lines for one session; write() puts them on disk."""
 
-    def __init__(self, session_id: str, slug: str = None, cwd: str = 'E:\\WWW\\demo',
+    def __init__(self, session_id: str, slug: str = None, cwd: str = 'E:\\work\\demo',
                  sidechain: bool = False):
         self.session_id = session_id
         self.slug = slug

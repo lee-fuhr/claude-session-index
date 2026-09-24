@@ -19,7 +19,7 @@ class TestIncrementalSkips(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         root = Path(self._tmp.name)
         self.projects = root / 'projects'
-        proj = self.projects / 'E--WWW-demo'
+        proj = self.projects / 'E--work-demo'
         self.db = root / 'sessions.db'
         Transcript(SID).user('a real question about webhooks').write_to(proj / f'{SID}.jsonl')
         # A message-less stub, like Claude Code leaves behind: no cwd anywhere.
@@ -57,7 +57,7 @@ class TestIncrementalSkips(unittest.TestCase):
         conn = sqlite3.connect(self.db)
         cwd = conn.execute("SELECT cwd FROM sessions WHERE session_id=?", (SID,)).fetchone()[0]
         conn.close()
-        self.assertEqual(cwd, 'E:\\WWW\\demo')
+        self.assertEqual(cwd, 'E:\\work\\demo')
         self.assertEqual(self.run_incremental()['indexed'], 0)
 
     def test_existing_db_without_the_flag_is_migrated(self):
