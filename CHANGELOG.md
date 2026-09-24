@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### ⚠️ One behaviour change: the date shortcuts cover more sessions
+
+`--date`, `--week`, `--days N` and `analytics --week` / `--month` used to compare the session's **start time** against a UTC value; `--date` matched a UTC date prefix. They now describe a **local day range**, and a session matches when it **overlaps** that range.
+
+Searches that used them return more rows than before. On one real index: `sessions find --date 2026-09-17` went from 3 sessions to 6, and `sessions find --week` from 20 to 23. The extra sessions are ones that started before 10:00 local time (at UTC+10, that is the previous UTC day) or that ran into the window from the day before. They were always in the database; the filter was dropping them.
+
+Nothing else changes: unscoped `sessions "query"`, `recent` and `analytics` return exactly what they returned before.
+
+### Added
+
+- **Project groups.** Name a set of folders in `project_groups` in `~/.session-index/config.json`, then filter by the name: `sessions "auth bug" --group myapp`. One product is often several repositories. A session belongs to a folder when its repository root, or any folder it worked in, is that folder or sits under it; `\` vs `/` and drive-letter case don't matter; a folder can be in several groups, and repeated `--group` flags are a union.
+- **`sessions groups`** — each group's folders with session counts and activity dates, flagging folders that don't exist (a typo) apart from folders with no sessions yet.
+- **`--from` / `--to`** on `search`, `find`, `recent` and `analytics`: local days, inclusive, either optional, matched by overlap so long sessions aren't lost.
+- **`--project` on `search` and `recent`** (it was only on `find` and `analytics`). Combined with `--group` it narrows inside the group.
+- **Folder columns on `sessions`** — `cwd`, `project_root` (the repository root), `git_common_dir` (tells worktrees of one repo apart), `git_branch` — plus a `session_cwds` table holding every folder a session worked in. The encoded directory name is lossy (`-Users-me-my-app` could be `my_app` or `my-app`); these are the real paths. Added with `ALTER TABLE` after a `PRAGMA table_info` check, so existing databases keep working and fill in on the next `sessions index`.
+- **A test suite** (`tests/`, stdlib `unittest`, no new dependencies): `python -m unittest discover -s tests`.
+
+### Fixed
+
+- A `config.json` that isn't valid JSON was ignored in silence, so every configured setting quietly reverted to its default. It now warns on stderr.
+- Indexing waits up to 10 seconds for a database lock instead of failing, so a scheduled run and a manual one can overlap.
+- Reading commands bring the schema up to date on connect, so a search or a `--group` filter works before the first re-index after an upgrade.
+
 ## v0.3.1 — Stop titling everything "## Curation Data"
 
 - **Smarter title auto-generation** — skips markdown headers, agent system prompts, and system caveats when picking a title from user messages. Tries up to 5 messages before giving up.

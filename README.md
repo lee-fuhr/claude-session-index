@@ -108,6 +108,9 @@ sessions synthesize "topic"               # cross-session intelligence
 sessions recent 20                        # last N sessions
 sessions find --client "Acme"             # filter by client
 sessions find --tool Task --week          # filter by tool + date
+sessions find --from 2026-09-01 --to 2026-09-15   # a date range
+sessions recent --group myapp             # one product, across its folders
+sessions groups                           # groups, their folders and counts
 sessions topics <session_id>              # topic timeline
 sessions tools                            # top tools across sessions
 sessions stats                            # database overview
@@ -162,6 +165,46 @@ Conversation context shows the actual chat:
 Tool calls get collapsed into readable one-liners — `[Read: path]`, `[Edit: path]`, `[Bash: command]`, `[Task: "description" → agent]` — so you can follow the conversation without drowning in JSON.
 
 ---
+
+## Project groups
+
+One product is often several repositories. Name the folders once in
+`~/.session-index/config.json` and filter by the name:
+
+```json
+{
+  "project_groups": {
+    "myapp":  ["~/projects/myapp", "~/projects/myapp-api", "~/projects/myapp-infra"],
+    "client-x": ["~/work/client-x"]
+  }
+}
+```
+
+```bash
+sessions "auth bug" --group myapp         # search one product
+sessions recent --group myapp             # its recent sessions
+sessions analytics --group myapp --from 2026-09-01
+sessions groups                           # what's configured, and what it matches
+```
+
+- A session belongs to a folder when the repository it ran in, **or any folder it worked in**, is that folder or sits under it. Claude can `cd` mid-session, and both count.
+- `\` vs `/` and drive-letter case don't matter. A folder can belong to several groups, and repeating `--group` gives the union without double-counting.
+- `--project` still works exactly as before, and narrows *inside* a group when combined.
+- `sessions groups` flags a member folder that doesn't exist (usually a typo) separately from one that exists but has no sessions yet.
+
+Folders are recorded during indexing, so run `sessions index` once after upgrading.
+
+## Date ranges
+
+`--from` and `--to` take local calendar days, both inclusive, and either can be left out:
+
+```bash
+sessions "webhook" --from 2026-09-01 --to 2026-09-15
+sessions find --from 2026-09-01           # since that day
+sessions analytics --to 2026-08-31        # up to and including that day
+```
+
+A session matches when it **overlaps** the range, so a session that ran past midnight, or across several days, is not lost. The existing shortcuts (`--date`, `--week`, `--days N`, and `analytics --week` / `--month`) are shortcuts for the same kind of range. Combining one with `--from` / `--to` is an error, as is a date that isn't `YYYY-MM-DD`.
 
 ## Live topic tracking
 
@@ -233,7 +276,7 @@ Works out of the box with sensible defaults. All paths are configurable.
 
 1. CLI flags (`--db-path`, `--projects-dir`)
 2. Environment variables (`SESSION_INDEX_DB`, `SESSION_INDEX_PROJECTS`, `SESSION_INDEX_TOPICS`)
-3. Config file (`~/.session-index/config.json`)
+3. Config file (`~/.session-index/config.json`) — also where `project_groups` live
 4. Defaults
 
 ### Default paths
@@ -261,6 +304,9 @@ Works out of the box with sensible defaults. All paths are configurable.
 
 - **`clients`** — Optional. If provided, sessions are auto-tagged with matching client names. If empty, client detection is skipped.
 - **`project_names`** — Optional. Maps Claude's directory-based project names to friendly labels. If empty, auto-generates from directory names.
+- **`project_groups`** — Optional. Named sets of folders, for `--group`. See [Project groups](#project-groups).
+
+A config file that isn't valid JSON is ignored with a warning on stderr, rather than silently.
 
 ---
 
@@ -277,11 +323,13 @@ Works out of the box with sensible defaults. All paths are configurable.
                                    ▼
                             sessions.db
                           ┌─────────────────┐
-                          │ sessions        │  metadata, timestamps, tools
+                          │ sessions        │  metadata, timestamps, tools,
+                          │                 │  cwd, repo root, branch
                           │ session_content │  FTS5 full-text index
                           │ session_topics  │  live topic timeline
                           │ session_tools   │  tool usage per session
                           │ session_agents  │  agent invocations
+                          │ session_cwds    │  every folder a session worked in
                           └─────────────────┘
 ```
 

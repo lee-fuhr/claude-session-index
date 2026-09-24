@@ -18,6 +18,7 @@ DEFAULTS = {
     "topics_dir": str(Path.home() / ".claude" / "session-topics"),
     "clients": [],
     "project_names": {},
+    "project_groups": {},
 }
 
 CONFIG_FILE = Path.home() / ".session-index" / "config.json"
@@ -29,9 +30,11 @@ def _load_config_file() -> dict:
     """Load config from ~/.session-index/config.json if it exists."""
     if CONFIG_FILE.exists():
         try:
-            return json.loads(CONFIG_FILE.read_text())
-        except (json.JSONDecodeError, OSError):
-            pass
+            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as e:
+            # Say so: falling back to defaults silently hides every configured setting.
+            import sys
+            print(f"warning: ignoring {CONFIG_FILE}: {e}", file=sys.stderr)
     return {}
 
 
@@ -87,6 +90,12 @@ def get_topics_dir(override: str = None) -> Path:
     if override:
         return Path(override).expanduser()
     return Path(get_config()["topics_dir"]).expanduser()
+
+
+def get_project_groups() -> dict[str, list[str]]:
+    """Named sets of folders: {"myapp": ["~/projects/myapp", "~/projects/myapp-api"]}."""
+    groups = get_config().get("project_groups") or {}
+    return groups if isinstance(groups, dict) else {}
 
 
 def get_clients() -> list[str]:
@@ -159,6 +168,19 @@ def ensure_indexed(db_path: Path = None) -> bool:
             conn.close()
         except Exception:
             needs_backfill = True
+
+    if not needs_backfill:
+        # Existing database: bring the schema up to date before a read-only command
+        # queries the folder columns or session_cwds.
+        try:
+            from session_index.indexer import ensure_schema
+        except ImportError:
+            try:
+                from .indexer import ensure_schema
+            except ImportError:
+                from indexer import ensure_schema
+        ensure_schema(db_path)
+        return False
 
     if needs_backfill:
         print("\n  First run — indexing all your sessions...")
