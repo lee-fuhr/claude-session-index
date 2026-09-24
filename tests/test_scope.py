@@ -5,7 +5,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from session_index import scope as S
+from session_index.analyzer import analytics
 from session_index.indexer import SessionIndexer
+from session_index.search import SessionSearch
 
 GROUPS = {
     'yeetf': ['E:/WWW/etf-integrate', 'E:\\WWW\\yeetf-cli\\'],
@@ -191,6 +193,56 @@ class TestDateOverlap(DBTestCase):
 
     def test_date_shortcut_now_uses_overlap(self):
         self.assertIn('across-midnight-in', self.ids(self.scope(on='2026-09-10')))
+
+
+class TestCommands(DBTestCase):
+    def setUp(self):
+        super().setUp()
+        self.add('a1', root='e:/WWW/etf-integrate', start=local('2026-09-10', 9),
+                 end=local('2026-09-10', 10), text='webhook retry logic', name='etf integrate')
+        self.add('a2', root='e:/WWW/etf-integrate', start=local('2026-08-01', 9),
+                 end=local('2026-08-01', 10), text='webhook signature', name='etf integrate')
+        self.add('b1', root='e:/WWW/slp_blog', start=local('2026-09-10', 9),
+                 end=local('2026-09-10', 10), text='webhook in a blog post', name='slp blog')
+        self.s = SessionSearch(db_path=self.db_path)
+        self.s.connect()
+
+    def tearDown(self):
+        self.s.close()
+        super().tearDown()
+
+    def test_search_scoped_by_group_and_dates(self):
+        ids = lambda sc: sorted(r['session_id'] for r in self.s.search('webhook', 20, scope=sc))
+        self.assertEqual(ids(None), ['a1', 'a2', 'b1'])
+        self.assertEqual(ids(self.scope(['yeetf'])), ['a1', 'a2'])
+        self.assertEqual(ids(self.scope(['yeetf'], date_from='2026-09-01')), ['a1'])
+
+    def test_find_and_recent(self):
+        self.assertEqual([r['session_id'] for r in self.s.recent(10, scope=self.scope(['blog']))],
+                         ['b1'])
+        self.assertEqual([r['session_id'] for r in self.s.find(scope=self.scope(date_to='2026-08-31'))],
+                         ['a2'])
+
+    def test_find_legacy_params_still_work(self):
+        self.assertEqual([r['session_id'] for r in self.s.find(project='slp')], ['b1'])
+        self.assertEqual(sorted(r['session_id'] for r in self.s.find(date='2026-09-10')),
+                         ['a1', 'b1'])
+
+    def test_analytics_scoped(self):
+        res = analytics(db_path=self.db_path, scope=self.scope(['yeetf'], date_from='2026-09-01'))
+        self.assertEqual(res['overview']['total_sessions'], 1)
+        self.assertIn('group yeetf', res['period'])
+        self.assertEqual(analytics(db_path=self.db_path)['overview']['total_sessions'], 3)
+
+    def test_group_report(self):
+        rep = {g['name']: g for g in S.group_report(self.conn, GROUPS)}
+        y = rep['yeetf']
+        self.assertEqual(y['sessions'], 2)
+        self.assertEqual([(m['folder'], m['sessions'], m['no_match']) for m in y['members']],
+                         [('e:/WWW/etf-integrate', 2, False), ('e:/WWW/yeetf-cli', 0, True)])
+        self.assertTrue(rep['typo']['members'][0]['no_match'])
+        self.assertEqual(rep['empty']['sessions'], 0)
+        self.assertEqual(y['first'][:10], local('2026-08-01', 9)[:10])
 
 
 if __name__ == '__main__':

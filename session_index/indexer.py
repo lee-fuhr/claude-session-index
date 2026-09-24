@@ -621,6 +621,17 @@ class SessionIndexer:
         self.conn.commit()
 
 
+def ensure_schema(db_path=None):
+    """Create/upgrade the schema so a read-only command can rely on it.
+
+    Filtering by project group reads session_cwds and the folder columns, and a
+    search can be the first thing that runs against an older database.
+    """
+    indexer = SessionIndexer(db_path=db_path)
+    indexer.connect()
+    indexer.close()
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Session indexer")

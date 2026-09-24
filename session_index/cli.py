@@ -21,6 +21,10 @@ Usage:
     sessions stats                              # database overview
     sessions index                              # re-index new/modified
     sessions index --backfill                   # re-index everything
+    sessions groups                             # project groups and their folders
+
+Scope flags on search / find / recent / analytics:
+    --group NAME (repeatable, union)  --project X  --from YYYY-MM-DD  --to YYYY-MM-DD
 """
 
 import sys
@@ -30,6 +34,7 @@ from datetime import datetime, timedelta
 
 try:
     from . import config
+    from . import scope as scope_mod
     from .search import SessionSearch, format_result
     from .analyzer import (
         get_context, format_context,
@@ -38,6 +43,7 @@ try:
     )
 except ImportError:
     import config
+    import scope as scope_mod
     from search import SessionSearch, format_result
     from analyzer import (
         get_context, format_context,
@@ -48,8 +54,34 @@ except ImportError:
 
 SUBCOMMANDS = {
     'context', 'analytics', 'synthesize', 'recent', 'find',
-    'tools', 'topics', 'stats', 'index', 'search',
+    'tools', 'topics', 'stats', 'index', 'search', 'groups',
 }
+
+
+def add_scope_args(sp, project: bool = True):
+    """--group / --from / --to (and --project where the command lacks it)."""
+    sp.add_argument('--group', action='append', metavar='NAME',
+                    help='Project group from config (repeatable; union)')
+    if project:
+        sp.add_argument('--project', help='Filter by project (substring match)')
+    sp.add_argument('--from', dest='date_from', metavar='YYYY-MM-DD',
+                    help='Sessions overlapping this day or later (local time)')
+    sp.add_argument('--to', dest='date_to', metavar='YYYY-MM-DD',
+                    help='Sessions overlapping this day or earlier (local time)')
+
+
+def scope_from_args(args) -> 'scope_mod.Scope':
+    return scope_mod.build(
+        groups=getattr(args, 'group', None), project=getattr(args, 'project', None),
+        date_from=getattr(args, 'date_from', None), date_to=getattr(args, 'date_to', None),
+        on=getattr(args, 'date', None), week=getattr(args, 'week', False),
+        days=getattr(args, 'days', None), month=getattr(args, 'month', False),
+    )
+
+
+def scope_suffix(scope) -> str:
+    label = scope.label()
+    return f" · {label}" if label else ""
 
 
 def main():
@@ -71,6 +103,7 @@ def main():
     sp.add_argument('-n', '--limit', type=int, default=20)
     sp.add_argument('--context', action='store_true',
                     help='Show conversation exchanges inline')
+    add_scope_args(sp)
 
     # context
     sp = subparsers.add_parser('context', help='Conversation context for a session')
@@ -81,9 +114,9 @@ def main():
     # analytics
     sp = subparsers.add_parser('analytics', help='Session analytics')
     sp.add_argument('--client', help='Filter by client')
-    sp.add_argument('--project', help='Filter by project')
-    sp.add_argument('--week', action='store_true', help='This week only')
-    sp.add_argument('--month', action='store_true', help='This month only')
+    sp.add_argument('--week', action='store_true', help='Last 7 days (shortcut)')
+    sp.add_argument('--month', action='store_true', help='Last 30 days (shortcut)')
+    add_scope_args(sp)
 
     # synthesize
     sp = subparsers.add_parser('synthesize', help='Cross-session synthesis')
@@ -93,6 +126,7 @@ def main():
     # recent
     sp = subparsers.add_parser('recent', help='Recent sessions')
     sp.add_argument('n', nargs='?', type=int, default=10)
+    add_scope_args(sp)
 
     # find
     sp = subparsers.add_parser('find', help='Filter sessions')
@@ -100,10 +134,10 @@ def main():
     sp.add_argument('--tag', help='Filter by tag')
     sp.add_argument('--tool', help='Filter by tool used')
     sp.add_argument('--agent', help='Filter by agent used')
-    sp.add_argument('--date', help='Filter by date (YYYY-MM-DD)')
-    sp.add_argument('--week', action='store_true', help='Last 7 days')
-    sp.add_argument('--days', type=int, help='Last N days')
-    sp.add_argument('--project', help='Filter by project')
+    sp.add_argument('--date', help='One day, local time (shortcut for --from D --to D)')
+    sp.add_argument('--week', action='store_true', help='Last 7 days (shortcut)')
+    sp.add_argument('--days', type=int, help='Last N days (shortcut)')
+    add_scope_args(sp)
     sp.add_argument('--exclude-project', help='Exclude a project from results')
     sp.add_argument('--compacted', action='store_true', help='Only compacted sessions')
     sp.add_argument('-n', '--limit', type=int, default=20)
@@ -118,6 +152,9 @@ def main():
 
     # stats
     subparsers.add_parser('stats', help='Database overview')
+
+    # groups
+    subparsers.add_parser('groups', help='Project groups: folders, sessions, activity')
 
     # index
     sp = subparsers.add_parser('index', help='Index sessions')
@@ -153,17 +190,23 @@ def main():
     db_path = Path(args.db_path) if args.db_path else config.get_db_path()
     config.ensure_indexed(db_path)
 
+    try:
+        scope = scope_from_args(args)
+    except scope_mod.ScopeError as e:
+        print(f"sessions: {e}", file=sys.stderr)
+        sys.exit(2)
+
     # --- Dispatch ---
 
     if args.command == 'search':
         searcher = SessionSearch(db_path=db_path)
         searcher.connect()
         try:
-            results = searcher.search(args.query, args.limit)
+            results = searcher.search(args.query, args.limit, scope=scope)
             if not results:
-                print(f"No results for: {args.query}")
+                print(f"No results for: {args.query}{scope_suffix(scope)}")
                 return
-            print(f"\n🔍 {len(results)} results for \"{args.query}\"\n")
+            print(f"\n🔍 {len(results)} results for \"{args.query}\"{scope_suffix(scope)}\n")
             for r in results:
                 print(format_result(r))
                 if args.context:
@@ -192,11 +235,7 @@ def main():
         print(format_context(result))
 
     elif args.command == 'analytics':
-        result = analytics(
-            client=args.client, project=args.project,
-            week=args.week, month=args.month,
-            db_path=db_path,
-        )
+        result = analytics(client=args.client, db_path=db_path, scope=scope)
         print(format_analytics(result))
 
     elif args.command == 'synthesize':
@@ -207,8 +246,8 @@ def main():
         searcher = SessionSearch(db_path=db_path)
         searcher.connect()
         try:
-            results = searcher.recent(args.n)
-            print(f"\n📋 Last {len(results)} sessions\n")
+            results = searcher.recent(args.n, scope=scope)
+            print(f"\n📋 Last {len(results)} sessions{scope_suffix(scope)}\n")
             for r in results:
                 print(format_result(r))
                 print()
@@ -221,17 +260,15 @@ def main():
         try:
             results = searcher.find(
                 client=args.client, tag=args.tag, tool=args.tool,
-                agent=args.agent, date=args.date, week=args.week,
-                days=getattr(args, 'days', None),
-                project=args.project,
+                agent=args.agent,
                 exclude_project=getattr(args, 'exclude_project', None),
                 has_compaction=True if args.compacted else None,
-                limit=args.limit,
+                limit=args.limit, scope=scope,
             )
             if not results:
-                print("No sessions match those filters.")
+                print(f"No sessions match those filters{scope_suffix(scope)}.")
                 return
-            print(f"\n📋 {len(results)} sessions\n")
+            print(f"\n📋 {len(results)} sessions{scope_suffix(scope)}\n")
             for r in results:
                 print(format_result(r))
                 print()
@@ -331,6 +368,44 @@ def main():
             print()
         finally:
             searcher.close()
+
+    elif args.command == 'groups':
+        import sqlite3
+        groups = config.get_project_groups()
+        if not groups:
+            print(f"No project groups configured. Add them to {config.CONFIG_FILE}:")
+            print('  "project_groups": {"myapp": ["~/projects/myapp", "~/projects/myapp-api"]}')
+            return
+        conn = sqlite3.connect(str(db_path))
+        try:
+            report = scope_mod.group_report(conn, groups)
+            # Only the upgrade case is worth a nudge: some rows never get a folder
+            # (their transcript is gone), and re-indexing wouldn't change that.
+            total, scanned = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(folders_scanned), 0) FROM sessions").fetchone()
+        finally:
+            conn.close()
+        needs_index = total and not scanned
+
+        def day(ts):
+            return ts[:10] if ts else '—'
+
+        print(f"\n🗂  {len(report)} project groups  ({config.CONFIG_FILE})")
+        for g in report:
+            print(f"\n  {g['name']}  ·  {g['sessions']} sessions · "
+                  f"{day(g['first'])} → {day(g['last'])}")
+            for m in g['members']:
+                flag = ''
+                if not m['exists']:
+                    flag = '   ⚠ folder not found (typo?)'
+                elif m['no_match']:
+                    flag = '   · no sessions yet'
+                print(f"    {m['folder']:40s} {m['sessions']:>4d} sessions  "
+                      f"{day(m['first'])} → {day(m['last'])}{flag}")
+        if needs_index:
+            print(f"\n  ⚠ No folders recorded yet, so every count above is 0. "
+                  f"Run `sessions index` once to fill them in.")
+        print()
 
     elif args.command == 'index':
         try:

@@ -169,6 +169,19 @@ def ensure_indexed(db_path: Path = None) -> bool:
         except Exception:
             needs_backfill = True
 
+    if not needs_backfill:
+        # Existing database: bring the schema up to date before a read-only command
+        # queries the folder columns or session_cwds.
+        try:
+            from session_index.indexer import ensure_schema
+        except ImportError:
+            try:
+                from .indexer import ensure_schema
+            except ImportError:
+                from indexer import ensure_schema
+        ensure_schema(db_path)
+        return False
+
     if needs_backfill:
         print("\n  First run — indexing all your sessions...")
         print("  (This only happens once.)\n")
