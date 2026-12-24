@@ -24,8 +24,10 @@ from typing import Optional
 
 try:
     from . import config
+    from .locations import location_lines
 except ImportError:
     import config
+    from locations import location_lines
 
 # ---------------------------------------------------------------------------
 # A. Context retrieval — JSONL parsing
@@ -275,7 +277,7 @@ def format_context(result: dict) -> str:
     if s.get('duration_minutes'):
         meta.append(f"{s['duration_minutes']}min")
     lines.append(f"│ {' · '.join(meta)}")
-    lines.append(f"│ → claude --resume {s['session_id']}")
+    lines.extend(f"│ {line}" for line in location_lines(s))
     lines.append(f"╰{'─' * 48}")
 
     if result["query"]:
@@ -612,6 +614,7 @@ def synthesize(query: str, limit: int = 10, max_excerpt_chars: int = 2000,
             "title": info.get("title_display") or "(unnamed)",
             "date": (info.get("start_time") or "")[:10],
             "project": info.get("project_name", ""),
+            "file_path": info.get("file_path"),
             "client": info.get("client", ""),
         })
 
@@ -687,7 +690,7 @@ def format_synthesis(result: dict) -> str:
             if len(title) > 55:
                 title = title[:52] + "..."
             lines.append(f"    {s['date']}  {title}")
-            lines.append(f"             → claude --resume {s['session_id']}")
+            lines.extend(f"             {line}" for line in location_lines(s))
 
     # Synthesis
     if result.get("synthesis"):

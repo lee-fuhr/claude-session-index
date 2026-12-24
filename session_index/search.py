@@ -21,8 +21,10 @@ from datetime import datetime, timedelta
 
 try:
     from . import config
+    from .locations import location_lines
 except ImportError:
     import config
+    from locations import location_lines
 
 
 def _escape_fts_query(query: str) -> str:
@@ -81,7 +83,7 @@ class SessionSearch:
     def search(self, query: str, limit: int = 20) -> list[dict]:
         """Full-text search across all session content."""
         rows = self.conn.execute("""
-            SELECT s.session_id, s.project_name, s.title, s.title_display,
+            SELECT s.session_id, s.file_path, s.project_name, s.title, s.title_display,
                    s.client, s.tags, s.exchange_count, s.start_time,
                    s.duration_minutes, s.has_compaction,
                    snippet(session_content, 1, '>>>', '<<<', '...', 40) as snippet
@@ -154,7 +156,7 @@ class SessionSearch:
         params.append(limit)
 
         rows = self.conn.execute(f"""
-            SELECT s.session_id, s.project_name, s.title, s.title_display,
+            SELECT s.session_id, s.file_path, s.project_name, s.title, s.title_display,
                    s.client, s.tags, s.exchange_count, s.start_time,
                    s.duration_minutes, s.has_compaction
             FROM sessions s
@@ -279,7 +281,7 @@ def format_result(r: dict, show_topics: bool = True) -> str:
         lines.append(f"    [{r['tags']}]")
 
     # Resume command — visually distinct as an action
-    lines.append(f"    → claude --resume {r['session_id']}")
+    lines.extend(f"    {line}" for line in location_lines(r))
 
     return '\n'.join(lines)
 
