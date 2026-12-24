@@ -129,13 +129,15 @@ Search results look like this:
   ◆ a5b111c6 · (unnamed)
     2026-01-18 · my-project · 51 exchanges
     "...This was a silent failure - appeared to work but didn't..."
-    → claude --resume a5b111c6-dca0-4ee9-b237-74b75baf13cd
+    📁 /Users/me/code/my-project
+    → cd /Users/me/code/my-project && claude --resume a5b111c6-dca0-4ee9-b237-74b75baf13cd
 
   ◆ 7b22239e · (unnamed)
     2026-01-18 · my-project · 50 exchanges
     "...The phrase 'silent failure, which is the ultimate sin'
     captures the core requirement: systems must fail loudly..."
-    → claude --resume 7b22239e-9f90-466f-ad92-849840b2a6fd
+    📁 /Users/me/code/my-project
+    → cd /Users/me/code/my-project && claude --resume 7b22239e-9f90-466f-ad92-849840b2a6fd
 ```
 
 Conversation context shows the actual chat:
@@ -143,7 +145,8 @@ Conversation context shows the actual chat:
 ```
 ╭─── Build automation debugging ─────────────────
 │ 2026-01-20 · my-project · 96 exchanges · 7min
-│ → claude --resume a5b111c6-dca0-4ee9-b237-74b75baf13cd
+│ 📁 /Users/me/code/my-project
+│ → cd /Users/me/code/my-project && claude --resume a5b111c6-dca0-4ee9-b237-74b75baf13cd
 ╰────────────────────────────────────────────────
 
   ┌─ Jan 20, 19:14 ──────────────────────────────

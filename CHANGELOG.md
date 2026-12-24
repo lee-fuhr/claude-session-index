@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Results show where each session was opened** — the full path, plus a `cd <path> && claude --resume <id>` line you can paste from anywhere. If the exact path can't be worked out, you get the raw project folder name instead of a guess.
+- **No more dead resume links** — if the transcript is gone (Claude Code deletes them after 30 days by default, see `cleanupPeriodDays`) or the folder no longer exists, the result says so.
+
 ## v0.3.1 — Stop titling everything "## Curation Data"
 
 - **Smarter title auto-generation** — skips markdown headers, agent system prompts, and system caveats when picking a title from user messages. Tries up to 5 messages before giving up.

@@ -83,7 +83,7 @@ This uses an in-session Haiku subagent — no external API key needed.
 Don't dump raw CLI output. Summarize:
 - "You discussed browser control in 3 sessions last week..."
 - "The main approach that worked was..."
-- Include `claude --resume <session_id>` links so they can jump back in
+- Include the `cd <path> && claude --resume <session_id>` line so they can jump back in. If the result says the session can't be resumed, say that instead
 - If context is relevant, quote key exchanges
 
 ## Installation
